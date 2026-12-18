@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f8f7f3" />
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>统计后台 · 答案之书</title>
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/admin.css" />
+    <script type="module" src="/admin.js"></script>
+  </head>
+  <body class="admin-page">
+    <main class="admin-shell">
+      <section id="login-view" class="login-card" aria-labelledby="login-title">
+        <div class="login-mark">✦</div>
+        <p class="eyebrow">THE BOOK OF ANSWERS · PRIVATE</p>
+        <h1 id="login-title">答案之书后台</h1>
+        <p class="muted">输入管理员令牌查看访问概况与完整问答记录。</p>
+        <form id="login-form" class="login-form">
+          <label for="token-input">管理员令牌</label>
+          <div class="token-row"><input id="token-input" type="password" autocomplete="off" required placeholder="Bearer token" /><button class="primary-btn" type="submit">进入后台</button></div>
+          <p class="hint">请在服务端设置至少 32 位的随机 <code>ADMIN_TOKEN</code> 环境变量。令牌仅保存在当前页面内存中，刷新或关闭页面即清除。</p>
+          <p id="login-error" class="error-text" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <section id="dashboard-view" hidden>
+        <header class="admin-header">
+          <div><p class="eyebrow">PRIVATE ANALYTICS</p><h1>统计后台</h1><p class="muted">访问概况与问答记录 · 完整 IP · 数据保留 30 天</p></div>
+          <div class="header-actions"><label class="theme-control"><span>主题</span><select id="theme-select" aria-label="颜色主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><button id="refresh-btn" class="outline-btn" type="button">↻ 刷新</button><button id="logout-btn" class="quiet-btn" type="button">退出</button></div>
+        </header>
+        <div class="toolbar"><label for="days-select">统计范围</label><select id="days-select"><option value="7">近 7 天</option><option value="14">近 14 天</option><option value="30">近 30 天</option></select><span id="range-label" class="muted"></span><span id="status-text" class="status-text" aria-live="polite"></span></div>
+        <!-- 问答模块独立于访问统计加载，零访问或单个接口故障不影响查阅问答。 -->
+        <section class="panel conversations-panel" aria-labelledby="conversations-heading">
+          <div class="panel-heading"><div><h2 id="conversations-heading">问答记录</h2><p class="muted">完整问题、补充、AI 方案、追问和重写会被管理员保存 30 天；时间统一为 UTC。</p></div><span class="section-tag">按会话合并</span></div>
+          <div class="conversation-summary" aria-label="所选时段问答概览"><span>会话 <strong id="conversation-total">—</strong></span><span>失败会话 <strong id="conversation-failed">—</strong></span><span>请求次数 <strong id="conversation-events">—</strong></span><small>概览仅受日期范围影响</small></div>
+          <form id="conversation-filter" class="conversation-filter">
+            <label>问题关键词<input id="conversation-search" type="search" placeholder="搜索完整问题" maxlength="1000" /></label>
+            <label>IP 地址<input id="conversation-ip" type="search" placeholder="IPv4 或 IPv6" maxlength="64" /></label>
+            <label>分类<input id="conversation-category" type="search" placeholder="全部分类" maxlength="40" /></label>
+            <label>状态<select id="conversation-status"><option value="">全部状态</option><option value="success">成功</option><option value="failed">失败</option></select></label>
+            <button type="submit" class="outline-btn">查询</button><button id="conversation-reset" type="button" class="quiet-btn">重置</button>
+          </form>
+          <p id="conversation-error" class="notice error-text" role="alert" hidden></p>
+          <div id="conversation-loading" class="loading-state" role="status" hidden><span class="spinner"></span>正在加载问答记录…</div>
+          <div id="conversation-results" hidden><div class="table-wrap"><table class="conversation-table"><thead><tr><th>问题 / 分类</th><th>完整 IP</th><th>首次提交 / 最近更新</th><th>状态</th><th>请求次数</th><th>详情</th></tr></thead><tbody id="conversations-body"></tbody></table></div><div id="conversation-empty" class="empty-state" hidden>所选范围没有匹配的问答记录。</div><div class="pagination"><span id="conversation-count"></span><button id="conversation-prev" type="button" class="outline-btn">上一页</button><button id="conversation-next" type="button" class="outline-btn">下一页</button></div></div>
+        </section>
+        <h2 class="section-heading">访问概况</h2>
+        <div id="dashboard-error" class="notice error-text" role="alert" hidden></div>
+        <div id="dashboard-content" hidden>
+          <section class="summary-grid" aria-label="概览"><article class="metric-card"><span>页面访问</span><strong id="metric-views">—</strong><small>所选时段</small></article><article class="metric-card"><span>独立 IP</span><strong id="metric-unique">—</strong><small>不等于真实人数</small></article><article class="metric-card"><span>活跃 IP</span><strong id="metric-active">—</strong><small>最近 5 分钟</small></article><article class="metric-card privacy-card"><span>数据保留</span><strong id="retention-days">30 天</strong><small>自动清理访问记录</small></article></section>
+          <section class="panel trend-panel"><div class="panel-heading"><div><h2>访问趋势</h2><p class="muted">按 UTC 日期汇总</p></div><span class="legend"><i></i> 页面访问</span></div><div id="trend-chart" class="trend-chart"></div></section>
+          <div class="two-col"><section class="panel"><div class="panel-heading"><h2>热门页面</h2></div><div id="pages-list" class="bar-list"></div></section><section class="panel"><div class="panel-heading"><h2>来源</h2></div><div id="sources-list" class="bar-list"></div></section></div>
+          <div class="three-col"><section class="panel"><div class="panel-heading"><h2>设备</h2></div><div id="devices-list" class="bar-list compact"></div></section><section class="panel"><div class="panel-heading"><h2>浏览器</h2></div><div id="browsers-list" class="bar-list compact"></div></section><section class="panel"><div class="panel-heading"><h2>国家/地区</h2></div><div id="countries-list" class="bar-list compact"></div></section></div>
+          <section class="panel visitors-panel"><div class="panel-heading visitors-heading"><div><h2>访客明细</h2><p class="muted">完整显示 IP 地址；首次访问指所选时段内首次，时间统一为 UTC。</p></div><input id="visitor-search" type="search" placeholder="搜索访客或设备" aria-label="搜索访客 IP 或设备" /></div><div class="table-wrap"><table><thead><tr><th>IP 地址</th><th>首次访问</th><th>最近访问</th><th>访问次数</th><th>设备 / 浏览器</th><th>地区 / 来源</th><th>页面</th></tr></thead><tbody id="visitors-body"></tbody></table></div><div id="visitors-empty" class="empty-state" hidden>没有匹配的访客</div><div class="pagination"><span id="visitor-count"></span><button id="prev-page" class="outline-btn" type="button">上一页</button><button id="next-page" class="outline-btn" type="button">下一页</button></div></section>
+        </div>
+        <div id="dashboard-loading" class="loading-state" hidden><span class="spinner"></span>正在加载统计数据…</div>
+        <div id="dashboard-empty" class="empty-state" hidden>所选时段暂无访问记录。</div>
+        <p class="privacy-note">保存说明：后台保存完整 IP、访问元数据及校验后的完整问答内容（问题、补充、候选、Jev 决策、AI 方案、追问和重写），自动清理超过 30 天的数据。不保存密钥、完整请求头或上游原始错误。访客数依据 IP 估算，不代表真实人数：共享网络或更换 IP 都会影响结果。后台本身不会计入访问统计。</p>
+      </section>
+    </main>
+    <dialog id="conversation-dialog" class="conversation-dialog" aria-labelledby="conversation-dialog-title">
+      <header class="conversation-dialog-header"><div><p class="eyebrow">CONVERSATION DETAIL</p><h2 id="conversation-dialog-title">问答详情</h2></div><button id="conversation-close" class="outline-btn" type="button" aria-label="关闭问答详情" autofocus>关闭</button></header>
+      <div id="conversation-detail" class="conversation-detail" aria-live="polite"></div>
+    </dialog>
+  </body>
+</html>

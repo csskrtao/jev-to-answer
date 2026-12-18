@@ -1,5 +1,7 @@
 node_modules/
 data/config.json
+data/analytics.json
+data/analytics.json.tmp
 *.log
 .env
 .env.*

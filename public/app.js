@@ -148,6 +148,50 @@ function validAnswerRecord(record) {
 const createRecordId = () =>
   globalThis.crypto?.randomUUID?.() ||
   `answer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+// 问答会话 ID 用于后台归并，不承担鉴权用途；HTTP 局域网下用安全随机字节拼出 UUID v4。
+// 与旧的本地答案记录 ID 分开，避免改变既有历史记录的删除、收藏和引用行为。
+const createConversationId = () => {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  if (globalThis.crypto?.getRandomValues) {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0"));
+    return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
+  }
+  // 极少数禁用 Web Crypto 的旧运行环境无法安全生成会话 ID；不降级到 Math.random。
+  return null;
+};
+const isConversationId = (value) =>
+  typeof value === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+// 每次实际调用模型都生成独立事件 ID，失败重试因此能在后台留下不同尝试。
+const createAttemptId = () => createConversationId();
+const attemptFields = () => {
+  const eventId = createAttemptId();
+  return eventId ? { eventId } : {};
+};
+// 只有用户主动继续补充、追问或重写旧答案时才补写缺失 ID，不自动回传整段旧历史。
+function ensureConversationIds(record, { version = false } = {}) {
+  if (!record) return;
+  let changed = false;
+  if (!isConversationId(record.conversationId)) {
+    const id = createConversationId();
+    if (id) {
+      record.conversationId = id;
+      changed = true;
+    }
+  }
+  if (version && !isConversationId(record.versionId)) {
+    const id = createConversationId();
+    if (id) {
+      record.versionId = id;
+      changed = true;
+    }
+  }
+  if (changed) persistRecords();
+}
 const state = {
   category: "daily",
   view: "home",
@@ -443,7 +487,16 @@ async function askQuestion(event) {
     showError("#form-error", "服务暂未就绪，请等待管理员配置后再试。");
     return;
   }
-  state.pending = { question, category: state.category, supplements: [], options: null, style: state.stylesReady ? state.homeStyle : "gentle" };
+  // 每次新的首问开启独立会话与版本；重试会复用这两个 ID。
+  state.pending = {
+    question,
+    category: state.category,
+    supplements: [],
+    options: null,
+    style: state.stylesReady ? state.homeStyle : "gentle",
+    conversationId: createConversationId(),
+    versionId: createConversationId(),
+  };
   state.current = null;
   $("#result").hidden = true;
   await runJourney();
@@ -464,6 +517,9 @@ async function runJourney() {
           category: categories[pending.category],
           supplements: pending.supplements || [],
           style: pending.style,
+          ...(pending.conversationId ? { conversationId: pending.conversationId } : {}),
+          ...(pending.versionId ? { versionId: pending.versionId } : {}),
+          ...(typeof attemptFields === "function" ? attemptFields() : {}),
         },
         signal: controller.signal,
       });
@@ -481,7 +537,16 @@ async function runJourney() {
     if (pending.options.kind !== "direct") {
       // 提前接住上游错误，用户确认前既不泄露结果，也不产生未处理的拒绝。
       const decisionRequest = api("/api/book/decide", {
-        body: { question: pending.question, supplements: pending.supplements || [], options: pending.options, style: pending.style },
+        body: {
+          question: pending.question,
+          category: categories[pending.category],
+          supplements: pending.supplements || [],
+          options: pending.options,
+          style: pending.style,
+          ...(pending.conversationId ? { conversationId: pending.conversationId } : {}),
+          ...(pending.versionId ? { versionId: pending.versionId } : {}),
+          ...(typeof attemptFields === "function" ? attemptFields() : {}),
+        },
         signal: controller.signal,
       }).then((data) => ({ data }), (error) => ({ error }));
       if (pending.choiceConfirmed) renderJourney("decide", pending.options);
@@ -497,6 +562,8 @@ async function runJourney() {
       question: pending.question,
       category: pending.category,
       style: pending.style,
+      ...(pending.conversationId ? { conversationId: pending.conversationId } : {}),
+      ...(pending.versionId ? { versionId: pending.versionId } : {}),
       options: pending.options,
       decision,
       ...(decision ? { userChoiceId: pending.userChoiceId } : {}),
@@ -561,6 +628,8 @@ async function askSupplement(event) {
     return;
   }
   showError("#supplement-error", "");
+  // 旧历史默认没有会话 ID；仅在用户主动补充时迁移当前这一条记录。
+  ensureConversationIds(state.current, { version: true });
   state.supplementDrafts.set(state.current.id, input.value);
   // 无论原问题输入框是否被改动，补充始终作用于当前正在阅读的答案。
   state.pending = {
@@ -568,6 +637,9 @@ async function askSupplement(event) {
     category: state.current.category,
     supplements: [...previous, supplement],
     parentId: state.current.id,
+    conversationId: state.current.conversationId,
+    versionId: createConversationId(),
+    parentVersionId: state.current.versionId,
     style: state.stylesReady ? state.readerStyle : "gentle",
     options: null,
   };
@@ -678,10 +750,17 @@ async function loadStyles() {
 
 async function rewriteAnswer(retry = false) {
   if (state.busy || !state.current) return;
+  // 重写旧历史时才补齐会话 ID；失败重试会继续复用下面的版本 ID。
+  ensureConversationIds(state.current, { version: true });
   // 重试保留提交时的风格快照，失败和取消均不写入原记录。
   const pending = retry && state.rewritePending?.record.id === state.current.id
     ? state.rewritePending
-    : { record: state.current, style: state.stylesReady ? state.readerStyle : "gentle" };
+    : {
+        record: state.current,
+        style: state.stylesReady ? state.readerStyle : "gentle",
+        versionId: createConversationId(),
+        parentVersionId: state.current.versionId,
+      };
   state.rewritePending = pending;
   const controller = new AbortController();
   state.controller = controller;
@@ -692,12 +771,33 @@ async function rewriteAnswer(retry = false) {
   try {
     const { record, style } = pending;
     const data = await api("/api/book/rewrite", {
-      body: { question: record.question, supplements: recordSupplements(record), options: record.options, ...(isDirect(record) ? {} : { decision: record.decision }), style },
+      body: {
+        question: record.question,
+        category: categories[record.category],
+        supplements: recordSupplements(record),
+        options: record.options,
+        ...(isDirect(record) ? {} : { decision: record.decision }),
+        style,
+        ...(record.conversationId ? { conversationId: record.conversationId } : {}),
+        ...(pending.versionId ? { versionId: pending.versionId } : {}),
+        ...(pending.parentVersionId ? { parentVersionId: pending.parentVersionId } : {}),
+        ...(typeof attemptFields === "function" ? attemptFields() : {}),
+      },
       signal: controller.signal,
       timeout: 75000,
     });
     if (controller.signal.aborted) return;
-    const rewritten = { ...structuredClone(record), id: createRecordId(), parentId: record.id, createdAt: Date.now(), style: normalizeStyle(data.style || style), conversationStyle: style };
+    const rewritten = {
+      ...structuredClone(record),
+      id: createRecordId(),
+      parentId: record.id,
+      createdAt: Date.now(),
+      style: normalizeStyle(data.style || style),
+      conversationStyle: style,
+      ...(record.conversationId ? { conversationId: record.conversationId } : {}),
+      ...(pending.versionId ? { versionId: pending.versionId } : {}),
+      ...(pending.parentVersionId ? { parentVersionId: pending.parentVersionId } : {}),
+    };
     if (isDirect(rewritten)) rewritten.options.answer = data.answer;
     else {
       rewritten.decision.explanation = data.answer;
@@ -764,6 +864,8 @@ async function askFollowup(event, retry = false) {
     return;
   }
   const record = state.current;
+  // 用户主动追问时迁移旧答案的会话 ID；不会遍历或上传其他旧记录。
+  ensureConversationIds(record, { version: true });
   const controller = new AbortController();
   state.controller = controller;
   const style = retry && state.followupRetry?.recordId === record.id ? state.followupRetry.style : state.stylesReady ? state.readerStyle : "gentle";
@@ -785,9 +887,13 @@ async function askFollowup(event, retry = false) {
     const { answer } = await api("/api/book/follow-up", {
       body: {
         question: record.question,
+        category: categories[record.category],
         supplements: recordSupplements(record),
         options: record.options,
         decision: record.decision,
+        ...(record.conversationId ? { conversationId: record.conversationId } : {}),
+        ...(record.versionId ? { versionId: record.versionId } : {}),
+        ...(typeof attemptFields === "function" ? attemptFields() : {}),
         // 服务端上下文只需问题和答案；风格元数据仅用于本地展示。
         messages: validFollowups(record).slice(-6).map(({ question, answer }) => ({ question, answer })),
         followUp,

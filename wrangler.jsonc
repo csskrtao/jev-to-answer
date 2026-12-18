@@ -21,7 +21,7 @@
     "directory": "./public",
     "binding": "ASSETS",
     "run_worker_first": [
-      "/api/*"
+      "/api/*", "/", "/index", "/index.html", "/playground", "/playground.html", "/random-preview", "/random-preview.html"
     ]
   },
   "vars": {
@@ -39,6 +39,10 @@
       {
         "name": "USAGE_QUOTA",
         "class_name": "UsageQuota"
+      },
+      {
+        "name": "VISIT_ANALYTICS",
+        "class_name": "VisitAnalytics"
       }
     ]
   },
@@ -48,6 +52,10 @@
       "new_sqlite_classes": [
         "UsageQuota"
       ]
+    },
+    {
+      "tag": "v2-visit-analytics",
+      "new_sqlite_classes": ["VisitAnalytics"]
     }
   ]
 }
